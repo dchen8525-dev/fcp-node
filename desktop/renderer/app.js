@@ -17,7 +17,6 @@ const el = {
   rxRate: $('rxRate'), rxTotal: $('rxTotal'), txRate: $('txRate'), txTotal: $('txTotal'),
   chart: $('chart'), chartPeak: $('chartPeak'),
   kSessions: $('kSessions'), kUp: $('kUp'), kUptime: $('kUptime'), kListen: $('kListen'),
-  sysProxy: $('sysProxy'),
   probeNowBtn: $('probeNowBtn'),
   probeWhen: $('probeWhen'), probeDown: $('probeDown'), probeDownSub: $('probeDownSub'),
   probeUp: $('probeUp'), probeUpSub: $('probeUpSub'), probeAt: $('probeAt'),
@@ -271,7 +270,6 @@ function collectSettings() {
     probeInterval: probeMin > 0
       ? Math.min(86400, Math.max(30, Math.round(probeMin * 60))) : 0,
     remember: el.remember.checked,
-    systemProxy: el.sysProxy.checked,
   };
 }
 
@@ -283,7 +281,7 @@ function scheduleSave() {
     window.fcp.saveSettings({
       remember: false, key: '', host: '', port: 4460, listenHost: '127.0.0.1',
       listenPort: 1080, mtu: 1040, fecData: 10, fecParityMax: 4, logLevel: '',
-      probeInterval: 300, systemProxy: false,
+      probeInterval: 300,
     });
     return;
   }
@@ -330,19 +328,12 @@ function applySettings(s) {
   }
   if (s.probe === false) el.probeInterval.value = '0';
   if (typeof s.remember === 'boolean') el.remember.checked = s.remember;
-  if (typeof s.systemProxy === 'boolean') el.sysProxy.checked = s.systemProxy;
+  // 旧存档里的 systemProxy 字段已废弃，直接忽略。
 }
 
 document.querySelectorAll('input, select').forEach((node) => {
   node.addEventListener('change', scheduleSave);
 });
-
-
-// ---------------------------------------------------------------- 系统代理
-
-// 接管/恢复由主进程跟随连接自动完成，界面只保留"连接时设为系统代理"这个
-// 开关；运行状态卡片不再显示接管状态。
-el.sysProxy.addEventListener('change', scheduleSave);
 
 // ---------------------------------------------------------------- start/stop
 

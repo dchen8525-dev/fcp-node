@@ -255,12 +255,6 @@ function startTunnel(cfg) {
   send('fcp:state', childState);
   rebuildTrayMenu();
 
-  // 系统代理跟随连接：开关开着就接管，失败只记日志（不影响隧道本身）。
-  if (readSettings().systemProxy) {
-    const r = sysProxyApply();
-    if (!r.ok) send('fcp:log', { level: 'warn', line: `系统代理设置失败：${r.reason || '未知原因'}` });
-  }
-
   let buf = '';
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', (chunk) => {
@@ -329,10 +323,6 @@ function startTunnel(cfg) {
     if (wasRunning) {
       send('fcp:log', { level: code === 0 ? 'info' : 'error',
         line: `tunnel exited: code=${code} signal=${signal || 'none'}` });
-      // 异常退出也要交还可能由我们接管的系统代理，否则浏览器会继续访问
-      // 已经关闭的本地端口，表现为整机无法上网。
-      const r = sysProxyRestore();
-      if (!r.ok) send('fcp:log', { level: 'warn', line: `系统代理恢复失败：${r.reason || '未知原因'}` });
     }
   });
   proc.on('error', (e) => {
@@ -342,8 +332,6 @@ function startTunnel(cfg) {
     childState = { running: false, pid: 0, startedAt: 0, peer: '', listen: '' };
     send('fcp:state', childState);
     rebuildTrayMenu();
-    const r = sysProxyRestore();
-    if (!r.ok) send('fcp:log', { level: 'warn', line: `系统代理恢复失败：${r.reason || '未知原因'}` });
   });
   return { ok: true, pid: proc.pid };
 }
@@ -365,16 +353,13 @@ function stopTunnel() {
   childState = { running: false, pid: 0, startedAt: 0, peer: '', listen: '' };
   send('fcp:state', childState);
   rebuildTrayMenu();
-  // 断开就交还系统代理：留着它会让整机断网（代理端口已经不在了）。
-  const r = sysProxyRestore();
-  if (!r.ok) send('fcp:log', { level: 'warn', line: `系统代理恢复失败：${r.reason || '未知原因'}` });
   return { ok: true };
 }
 
-// ---------------------------------------------------------------- system proxy
+// ---------------------------------------------------------------- address rules
 
-// 与渲染层同一规则：本地代理只监听回环（0.0.32 起 CLI 强制）。系统代理必须
-// 指向一个真的能连上的地址，所以设置里残留 0.0.0.0 时按 127.0.0.1 处理。
+// 与渲染层同一规则：本地代理只监听回环（0.0.32 起 CLI 强制）。代理没有认证，
+// 不能对外开放。
 function isLoopbackHost(host) {
   let h = String(host || '').trim().toLowerCase();
   if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
@@ -385,44 +370,6 @@ function isLoopbackHost(host) {
     if (!/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255) return false;
   }
   return parts[0] === '127';
-}
-
-/** 当前本地代理地址（未连接时用设置里的值，保证"先设系统代理"也能用）。 */
-function currentListen() {
-  if (childState.listen && childState.listen !== ':') {
-    const i = childState.listen.lastIndexOf(':');
-    return { host: childState.listen.slice(0, i) || '127.0.0.1', port: Number(childState.listen.slice(i + 1)) || 1080 };
-  }
-  const s = readSettings();
-  return {
-    host: isLoopbackHost(s.listenHost) ? s.listenHost : '127.0.0.1',
-    port: s.listenPort || 1080,
-  };
-}
-
-function sysProxyStatus() {
-  const { host, port } = currentListen();
-  const st = sysproxy.readState();
-  return {
-    supported: sysproxy.IS_WIN,
-    applied: sysproxy.isAppliedTo(app.getPath('userData'), host, port),
-    server: st ? st.server : '',
-    enabled: st ? st.enable === 1 : false,
-    target: `${host}:${port}`,
-  };
-}
-
-function sysProxyApply() {
-  const { host, port } = currentListen();
-  const r = sysproxy.apply(app.getPath('userData'), host, port);
-  send('fcp:sysproxy', sysProxyStatus());
-  return r;
-}
-
-function sysProxyRestore() {
-  const r = sysproxy.restore(app.getPath('userData'), { onlyIfOurs: true });
-  send('fcp:sysproxy', sysProxyStatus());
-  return r;
 }
 
 // ---------------------------------------------------------------- window
@@ -485,9 +432,6 @@ ipcMain.handle('fcp:probe:now', () => {
 });
 ipcMain.handle('fcp:open-log-dir', async () => revealLogDir());
 
-// ---- 系统代理（WinINET）----
-// 只暴露只读状态：接管/恢复由连接与断开自动完成，界面不提供手动开关。
-ipcMain.handle('fcp:sysproxy:status', () => sysProxyStatus());
 app.on('second-instance', () => { showWindow(); });
 
 const gotLock = app.requestSingleInstanceLock();
@@ -495,9 +439,9 @@ if (!gotLock) {
   app.quit();
 } else {
   app.whenReady().then(() => {
-    // 上次进程如果没干净退出（崩溃 / 强杀），系统代理可能还指着我们的端口，
-    // 而端口已经没了 —— 那会让整机断网。启动时只有在当前代理确实是我们设的
-    // 值时才恢复，用户后来自己改过的不碰。
+    // 旧版本接管过 Windows 系统代理；如果当时崩溃 / 强杀，注册表里可能还留着
+    // 指向本应用端口的设置，而端口已经没了 —— 那会让整机断网。启动时只有在
+    // 当前代理确实是我们设的值时才恢复，用户后来自己改过的不碰。
     const leftover = sysproxy.restore(app.getPath('userData'), { onlyIfOurs: true });
     if (leftover.ok && !leftover.skipped) {
       send('fcp:log', { level: 'info', line: '已清理上次残留的系统代理设置' });
@@ -516,7 +460,7 @@ if (!gotLock) {
   });
   app.on('before-quit', () => {
     isQuitting = true;
-    stopTunnel();   // 内部会恢复系统代理
+    stopTunnel();
   });
   app.on('will-quit', () => {
     if (tray) { tray.destroy(); tray = null; }

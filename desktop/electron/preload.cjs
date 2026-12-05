@@ -15,8 +15,6 @@ contextBridge.exposeInMainWorld('fcp', {
   loadSettings: () => ipcRenderer.invoke('fcp:settings:load'),
   saveSettings: (patch) => ipcRenderer.invoke('fcp:settings:save', patch),
   probeNow: () => ipcRenderer.invoke('fcp:probe:now'),
-  sysProxyStatus: () => ipcRenderer.invoke('fcp:sysproxy:status'),
-  onSysProxy: (fn) => ipcRenderer.on('fcp:sysproxy', (_e, p) => fn(p)),
   openLogDir: () => ipcRenderer.invoke('fcp:open-log-dir'),
   onStats: (fn) => ipcRenderer.on('fcp:stats', (_e, p) => fn(p)),
   onProbe: (fn) => ipcRenderer.on('fcp:probe', (_e, p) => fn(p)),
